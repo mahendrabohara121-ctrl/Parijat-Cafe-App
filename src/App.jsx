@@ -4259,3 +4259,11 @@ Inventory = InventoryModule;
 /* ===== Parijat upgrade 2: new Overview ===== */
 import OverviewModule from "./OverviewModule";
 Overview = OverviewModule;
+
+
+/* ===== Parijat upgrade 3: Accounting + business-day dates ===== */
+import AccountingModule from "./AccountingModule";
+import { withBusinessDate } from "./businessDate";
+Accounting = AccountingModule;
+CreditBook = withBusinessDate(CreditBook, "setCreditTransactions");
+export { computeLiquidity, LiquidityPanel, fetchAllRows, logAudit, PAYMENT_METHODS };
