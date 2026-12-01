@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from "react";
 import { Plus, Trash2, Download } from "lucide-react";
 import * as XLSX from "xlsx";
-import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, fq, uid } from "./ui";
+import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, fq, uid, norm, isSimilar, findSimilar } from "./ui";
 import { useDateFilter, FilterBar } from "./DateFilter";
 import { usePacks } from "./packs";
 
@@ -22,6 +22,7 @@ export default function PurchaseModule({ purchases, setPurchases, inventory, set
   const [modal, setModal] = useState(false);
   const [mode, setMode] = useState("existing");
   const [form, setForm] = useState(blank);
+  const [itemQuery, setItemQuery] = useState("");
   const lock = useRef(false); // blocks double-click double entries
 
   const q = search.trim().toLowerCase();
@@ -50,11 +51,17 @@ export default function PurchaseModule({ purchases, setPurchases, inventory, set
   const baseCost = enteredCost / (isPack ? pk.size : 1);
   const totalCost = enteredQty * enteredCost;
 
-  const openNew = () => { setForm(blank); setMode("existing"); setModal(true); };
+  const openNew = () => { setForm(blank); setItemQuery(""); setMode("existing"); setModal(true); };
   const pick = (id) => {
     const it = inventory.find((i) => i.id === id);
     setForm((s) => ({ ...s, itemId: id, itemName: it ? it.name : "", unit: it ? it.unit : s.unit }));
+    setItemQuery("");
   };
+  const matches = itemQuery.trim()
+    ? inventory.filter((i) => norm(i.name).includes(norm(itemQuery)) || isSimilar(itemQuery, i.name)).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 8)
+    : [];
+  const similarItems = mode === "new" ? findSimilar(form.itemName, inventory) : [];
+  const exactItem = similarItems.find((i) => norm(i.name) === norm(form.itemName));
 
   const save = () => {
     if (lock.current) return;
@@ -65,7 +72,7 @@ export default function PurchaseModule({ purchases, setPurchases, inventory, set
 
     const name = mode === "existing" ? item.name : form.itemName.trim();
     const addToStock = mode === "existing" || form.costType === "cogs";
-    if (mode === "new" && addToStock && inventory.some((i) => i.name.trim().toLowerCase() === name.toLowerCase()))
+    if (mode === "new" && addToStock && inventory.some((i) => norm(i.name) === norm(name)))
       return alert(`"${name}" already exists in Inventory. Use "Restock existing item" so you don't create a duplicate.`);
 
     const entry = {
@@ -189,13 +196,42 @@ export default function PurchaseModule({ purchases, setPurchases, inventory, set
           </div>
           <Field label="Category"><select style={inputStyle} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
           {mode === "existing" ? (
-            <Field label="Inventory item"><select style={inputStyle} value={form.itemId} onChange={(e) => pick(e.target.value)}>
-              <option value="">Select item</option>
-              {inventory.slice().sort((a, b) => a.name.localeCompare(b.name)).map((i) => <option key={i.id} value={i.id}>{i.name} (now {fq(i.stock)} {i.unit})</option>)}
-            </select></Field>
+            <Field label="Inventory item">
+              {item ? (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: T.cream, border: `1px solid ${T.line}`, borderRadius: 8, padding: "9px 12px" }}>
+                  <div><strong>{item.name}</strong> <span style={{ color: T.plum, fontSize: 12.5 }}>· now {fq(item.stock)} {item.unit}</span></div>
+                  <button onClick={() => { setForm((x) => ({ ...x, itemId: "", itemName: "" })); setItemQuery(""); }} style={{ background: "none", border: "none", color: T.gold, fontWeight: 600, cursor: "pointer", fontSize: 12.5 }}>Change</button>
+                </div>
+              ) : (
+                <>
+                  <input autoFocus style={inputStyle} value={itemQuery} onChange={(e) => setItemQuery(e.target.value)} placeholder={`Type to search ${inventory.length} items…`} />
+                  {matches.length > 0 && (
+                    <div style={{ border: `1px solid ${T.line}`, borderRadius: 8, marginTop: 6, overflow: "hidden" }}>
+                      {matches.map((i) => (
+                        <div key={i.id} onClick={() => pick(i.id)} style={{ padding: "9px 12px", cursor: "pointer", display: "flex", justifyContent: "space-between", borderTop: `1px solid ${T.line}`, fontSize: 13 }}>
+                          <span style={{ fontWeight: 600 }}>{i.name}</span><span style={{ color: T.plum }}>{fq(i.stock)} {i.unit}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {itemQuery.trim() && matches.length === 0 && <div style={{ fontSize: 12, color: T.plum, marginTop: 6 }}>No item found. Use "New / one-off item" above to add it.</div>}
+                </>
+              )}
+            </Field>
           ) : (
             <>
               <Field label="Item name"><input style={inputStyle} value={form.itemName} onChange={(e) => setForm({ ...form, itemName: e.target.value })} placeholder="e.g. Disposable cups" /></Field>
+              {similarItems.length > 0 && (
+                <div style={{ background: exactItem ? "#FEE2E2" : "#FEF3C7", color: exactItem ? "#991B1B" : "#92400E", borderRadius: 8, padding: 10, fontSize: 12.5, marginTop: -4, marginBottom: 14 }}>
+                  <strong>{exactItem ? "Already in your item list." : "Similar items already exist:"}</strong> restock one of them instead of creating a duplicate.
+                  {similarItems.slice(0, 4).map((i) => (
+                    <div key={i.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                      <span>{i.name} · {fq(i.stock)} {i.unit}</span>
+                      <button onClick={() => { setMode("existing"); setForm((x) => ({ ...x, itemId: i.id, itemName: i.name, unit: i.unit, costType: "operating" })); setItemQuery(""); }} style={{ background: "#fff", border: "1px solid currentColor", color: "inherit", borderRadius: 6, padding: "3px 10px", cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Restock this</button>
+                    </div>
+                  ))}
+                </div>
+              )}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 <Field label="Unit"><select style={inputStyle} value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>{["kg", "g", "L", "ml", "pcs", "box", "pack", "dozen"].map((u) => <option key={u}>{u}</option>)}</select></Field>
                 <Field label="Accounting"><select style={inputStyle} value={form.costType} onChange={(e) => setForm({ ...form, costType: e.target.value })}><option value="operating">Operating (no stock)</option><option value="cogs">Stock (add to inventory)</option></select></Field>
