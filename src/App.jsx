@@ -4254,3 +4254,8 @@ import PurchaseModule from "./PurchaseModule";
 import InventoryModule from "./InventoryModule";
 PurchaseManagement = PurchaseModule;
 Inventory = InventoryModule;
+
+
+/* ===== Parijat upgrade 2: new Overview ===== */
+import OverviewModule from "./OverviewModule";
+Overview = OverviewModule;
