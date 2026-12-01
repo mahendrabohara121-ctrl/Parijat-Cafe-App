@@ -373,7 +373,7 @@ function DupGroup({ group }) {
             <strong>{i.name}</strong>
             <div style={{ fontSize: 11.5, color: T.plum }}>{fq(i.stock)} {i.unit} · {money(i.avgCost)} per {i.unit}</div>
           </div>
-          {i.unit !== "pcs" && <button onClick={() => convert(i)} style={{ background: "none", border: "none", color: T.gold, cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Convert to pcs</button>}
+          {["pack", "box", "dozen"].includes(i.unit) && <button onClick={() => convert(i)} style={{ background: "none", border: "none", color: T.gold, cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Convert to pcs</button>}
           {i.id === keep ? <Pill tone="good">Keep</Pill> : (
             <label style={{ fontSize: 12, display: "flex", gap: 4, alignItems: "center", cursor: "pointer" }}>
               <input type="checkbox" checked={!skip[i.id]} onChange={(e) => setSkip({ ...skip, [i.id]: !e.target.checked })} /> merge
