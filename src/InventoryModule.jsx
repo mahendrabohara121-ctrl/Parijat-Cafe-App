@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, Download, Package } from "lucide-react";
 import * as XLSX from "xlsx";
-import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, fq, uid } from "./ui";
+import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, fq, uid, norm, isSimilar, findSimilar } from "./ui";
 import { useDateFilter, FilterBar } from "./DateFilter";
 import { usePacks } from "./packs";
 import { supabase } from "./supabaseClient";
@@ -24,6 +24,7 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
   const [wasteForm, setWasteForm] = useState({ itemId: "", qty: "", reason: "" });
   const [packItem, setPackItem] = useState(null);
   const [packForm, setPackForm] = useState({ size: "", label: "pack" });
+  const [cleanOpen, setCleanOpen] = useState(false);
   const lock = useRef(false);
 
   const q = search.trim().toLowerCase();
@@ -75,6 +76,25 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
     return `${whole} ${label}${rest ? ` + ${fq(rest)} ${i.unit}` : ""}`;
   };
 
+  const dupGroups = useMemo(() => {
+    const items = inventory.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const used = new Set(); const out = [];
+    for (const a of items) {
+      if (used.has(a.id)) continue;
+      const g = [a]; used.add(a.id);
+      for (let k = 0; k < g.length; k++) for (const b of items) if (!used.has(b.id) && isSimilar(g[k].name, b.name)) { g.push(b); used.add(b.id); }
+      if (g.length > 1) out.push(g);
+    }
+    return out;
+  }, [inventory]);
+
+  const setCount = (i) => {
+    const v = window.prompt(`Counted stock of "${i.name}" (${i.unit}):`, String(i.stock));
+    if (v === null) return;
+    const n = Number(v);
+    if (v.trim() === "" || !(n >= 0)) return alert("Enter a number, 0 or more.");
+    setInventory((prev) => prev.map((x) => (x.id === i.id ? { ...x, stock: n } : x)));
+  };
   const adjust = (id, d) => setInventory((prev) => prev.map((i) => (i.id === id ? { ...i, stock: Math.max(0, Number(i.stock) + d) } : i)));
   const removeItem = (i) => {
     if (!window.confirm(`Delete "${i.name}" from inventory? Menu recipes using it will skip it.`)) return;
@@ -84,7 +104,9 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
   const addItem = async () => {
     const name = form.name.trim();
     if (!name) return;
-    if (inventory.some((i) => i.name.trim().toLowerCase() === name.toLowerCase())) return alert(`"${name}" already exists. Restock it from Purchase instead of adding a duplicate.`);
+    if (inventory.some((i) => norm(i.name) === norm(name))) return alert(`"${name}" already exists. Restock it from Purchase instead of adding a duplicate.`);
+    const near = findSimilar(name, inventory);
+    if (near.length && !window.confirm(`Similar items already exist:\n${near.slice(0, 5).map((i) => "- " + i.name).join("\n")}\n\nAdd "${name}" anyway?`)) return;
     const size = Number(form.packSize) || 1;
     const item = { id: uid(), name, unit: form.unit, stock: Number(form.stock) || 0, reorder: Number(form.reorder) || 0, avgCost: 0 };
     setInventory((prev) => [...prev, item]);
@@ -148,6 +170,7 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
         <div style={{ display: "flex", gap: 8 }}>{tabBtn("stock", "Stock")}{tabBtn("moves", "Stock movements")}{tabBtn("waste", "Waste log")}</div>
         <div style={{ display: "flex", gap: 8 }}>
+          {tab === "stock" && dupGroups.length > 0 && <Btn variant="danger" onClick={() => setCleanOpen(true)}>Clean up duplicates ({dupGroups.length})</Btn>}
           <Btn variant="ghost" onClick={exportExcel}><Download size={15} /> Export</Btn>
           {tab === "waste" ? <Btn variant="primary" onClick={() => setWasteOpen(true)}><Plus size={15} /> Log waste</Btn> : <Btn variant="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> Add item</Btn>}
         </div>
@@ -187,7 +210,7 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
                         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                           <button onClick={() => adjust(i.id, -1)} style={{ border: `1px solid ${T.line}`, background: "#fff", borderRadius: 5, width: 24, height: 24, cursor: "pointer" }}>–</button>
                           <div style={{ minWidth: 70, textAlign: "center" }}>
-                            <strong>{fq(i.stock)}</strong> {i.unit}
+                            <strong onClick={() => setCount(i)} title="Click to enter the exact counted stock" style={{ cursor: "pointer", borderBottom: "1px dashed #9CA3AF" }}>{fq(i.stock)}</strong> {i.unit}
                             {packText(i) && <div style={{ fontSize: 11, color: T.plum }}>{packText(i)}</div>}
                           </div>
                           <button onClick={() => adjust(i.id, 1)} style={{ border: "none", background: T.dusk, color: "#fff", borderRadius: 5, width: 24, height: 24, cursor: "pointer" }}>+</button>
@@ -199,7 +222,11 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
                       <td style={tdStyle}>{state(i) === "ok" ? <Pill tone="good">Healthy</Pill> : state(i) === "out" ? <Pill tone="bad">Out of stock</Pill> : <Pill tone="warn">Reorder</Pill>}</td>
                       <td style={tdStyle}>
                         <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", alignItems: "center" }}>
-                          <button onClick={() => openPack(i)} title="Pack size" style={{ background: "none", border: "none", cursor: "pointer", color: T.gold, fontSize: 12, fontWeight: 600, display: "flex", gap: 4, alignItems: "center" }}><Package size={13} /> Pack</button>
+                          {pk(i).size > 1
+                            ? <button onClick={() => openPack(i)} title="Change pack size" style={{ background: "#EFF6FF", border: "none", borderRadius: 6, padding: "3px 8px", cursor: "pointer", color: T.gold, fontSize: 11.5, fontWeight: 600 }}>1 {pk(i).label} = {fq(pk(i).size)}</button>
+                            : ["pack", "box", "dozen"].includes(i.unit)
+                              ? <button onClick={() => openPack(i)} style={{ background: "#FEF3C7", border: "none", borderRadius: 6, padding: "3px 8px", cursor: "pointer", color: "#92400E", fontSize: 11.5, fontWeight: 600 }}>Set pcs per {i.unit}</button>
+                              : <button onClick={() => openPack(i)} title="Only for items bought in packs, like cigarettes" style={{ background: "none", border: "none", cursor: "pointer", color: "#9CA3AF", fontSize: 11 }}>set pack</button>}
                           <button onClick={() => removeItem(i)} style={{ background: "none", border: "none", cursor: "pointer", color: T.plum, opacity: 0.6 }}><Trash2 size={14} /></button>
                         </div>
                       </td>
@@ -255,6 +282,11 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
       {addOpen && (
         <Modal title="Add inventory item" onClose={() => setAddOpen(false)}>
           <Field label="Item name"><input autoFocus style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          {findSimilar(form.name, inventory).length > 0 && (
+            <div style={{ background: "#FEF3C7", color: "#92400E", borderRadius: 8, padding: 10, fontSize: 12.5, marginTop: -4, marginBottom: 14 }}>
+              <strong>Already in your list:</strong> {findSimilar(form.name, inventory).slice(0, 4).map((i) => i.name).join(", ")}. Restock it from Purchase instead of adding a duplicate.
+            </div>
+          )}
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
             <Field label="Unit"><select style={inputStyle} value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select></Field>
             <Field label="Current stock"><input type="number" style={inputStyle} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></Field>
@@ -268,6 +300,15 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
             </div>
           </div>
           <Btn variant="primary" onClick={addItem} style={{ width: "100%", justifyContent: "center" }}>Add item</Btn>
+        </Modal>
+      )}
+
+      {cleanOpen && (
+        <Modal title="Clean up duplicate items" onClose={() => setCleanOpen(false)} width={640}>
+          <div style={{ fontSize: 12.5, color: T.plum, marginBottom: 14 }}>
+            Items with similar names are grouped. For each group, choose the item to <strong>keep</strong>; the others are added into it (stock added together, cost averaged) and removed. Untick an item if it is really different. Items counted in different units (pack and pcs) must be converted to pcs first.
+          </div>
+          {dupGroups.map((g) => <DupGroup key={g.map((i) => i.id).join("")} group={g} />)}
         </Modal>
       )}
 
@@ -292,6 +333,58 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
           <Btn variant="primary" onClick={logWaste} style={{ width: "100%", justifyContent: "center" }}>Log waste</Btn>
         </Modal>
       )}
+    </div>
+  );
+}
+
+
+function DupGroup({ group }) {
+  const [keep, setKeep] = useState(group.slice().sort((a, b) => Number(b.stock) - Number(a.stock))[0].id);
+  const [skip, setSkip] = useState({});
+  const [busy, setBusy] = useState(false);
+  const keepItem = group.find((i) => i.id === keep);
+  const removeIds = group.filter((i) => i.id !== keep && !skip[i.id]).map((i) => i.id);
+  const mismatch = group.some((i) => removeIds.includes(i.id) && i.unit !== keepItem.unit);
+
+  const merge = async () => {
+    if (!window.confirm(`Merge ${removeIds.length} item(s) into "${keepItem.name}"?\nThis cannot be undone.`)) return;
+    setBusy(true);
+    const { data, error } = await supabase.rpc("merge_inventory_items", { p_keep: keep, p_remove: removeIds });
+    setBusy(false);
+    if (error) return alert("Couldn't merge: " + error.message + "\n\nHave you run supabase_step2_merge_tools.sql in Supabase?");
+    alert(data || "Merged.");
+    window.location.reload();
+  };
+  const convert = async (i) => {
+    const n = Number(window.prompt(`How many ${"pcs"} are in ONE ${i.unit} of "${i.name}"? (e.g. 20)`));
+    if (!(n >= 1)) return;
+    const { data, error } = await supabase.rpc("convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
+    if (error) return alert("Couldn't convert: " + error.message);
+    alert(data || "Converted.");
+    window.location.reload();
+  };
+
+  return (
+    <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, marginBottom: 14, overflow: "hidden" }}>
+      {group.map((i) => (
+        <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", borderTop: `1px solid ${T.line}`, fontSize: 13, opacity: i.id !== keep && skip[i.id] ? 0.45 : 1 }}>
+          <input type="radio" name={"keep" + group[0].id} checked={keep === i.id} onChange={() => setKeep(i.id)} title="Keep this one" />
+          <div style={{ flex: 1 }}>
+            <strong>{i.name}</strong>
+            <div style={{ fontSize: 11.5, color: T.plum }}>{fq(i.stock)} {i.unit} · {money(i.avgCost)} per {i.unit}</div>
+          </div>
+          {i.unit !== "pcs" && <button onClick={() => convert(i)} style={{ background: "none", border: "none", color: T.gold, cursor: "pointer", fontSize: 12, fontWeight: 600 }}>Convert to pcs</button>}
+          {i.id === keep ? <Pill tone="good">Keep</Pill> : (
+            <label style={{ fontSize: 12, display: "flex", gap: 4, alignItems: "center", cursor: "pointer" }}>
+              <input type="checkbox" checked={!skip[i.id]} onChange={(e) => setSkip({ ...skip, [i.id]: !e.target.checked })} /> merge
+            </label>
+          )}
+        </div>
+      ))}
+      <div style={{ padding: 10, background: T.soft, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, color: mismatch ? T.red : T.plum }}>{mismatch ? "Units differ. Convert the pack items to pcs first." : `${removeIds.length} item(s) will be added into "${keepItem.name}"`}</span>
+        <Btn variant="primary" onClick={merge} disabled={busy || mismatch || removeIds.length === 0}>{busy ? "Merging…" : "Merge group"}</Btn>
+      </div>
     </div>
   );
 }
