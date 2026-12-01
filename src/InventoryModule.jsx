@@ -77,12 +77,16 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
   };
 
   const dupGroups = useMemo(() => {
-    const items = inventory.slice().sort((a, b) => a.name.localeCompare(b.name));
+    // Items are compared with the FIRST item of a group only (no chaining), and names that mix
+    // two products ("surya/shikhar", "A + B") are never grouped, so different products stay separate.
+    const mixed = (n) => /[\/+&]|\band\b/i.test(String(n));
+    const items = inventory.filter((i) => !mixed(i.name)).sort((a, b) => a.name.localeCompare(b.name));
     const used = new Set(); const out = [];
     for (const a of items) {
       if (used.has(a.id)) continue;
-      const g = [a]; used.add(a.id);
-      for (let k = 0; k < g.length; k++) for (const b of items) if (!used.has(b.id) && isSimilar(g[k].name, b.name)) { g.push(b); used.add(b.id); }
+      used.add(a.id);
+      const g = [a];
+      for (const b of items) if (!used.has(b.id) && isSimilar(a.name, b.name)) { g.push(b); used.add(b.id); }
       if (g.length > 1) out.push(g);
     }
     return out;
