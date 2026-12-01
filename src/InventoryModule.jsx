@@ -1,0 +1,297 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Plus, Trash2, Download, Package } from "lucide-react";
+import * as XLSX from "xlsx";
+import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, fq, uid } from "./ui";
+import { useDateFilter, FilterBar } from "./DateFilter";
+import { usePacks } from "./packs";
+import { supabase } from "./supabaseClient";
+
+const MOVE_LABEL = { sale_cogs: ["Sold", "neutral"], void_reversal: ["Void restored", "good"], purchase: ["Purchase", "good"], waste: ["Waste", "bad"], adjustment: ["Adjustment", "warn"] };
+const UNITS = ["pcs", "kg", "g", "L", "ml", "box", "pack"];
+
+export default function InventoryModule({ inventory, setInventory, waste, setWaste, businessDay }) {
+  const bizDate = businessDay.date;
+  const [tab, setTab] = useState("stock");
+  const { packs, ready, savePack } = usePacks();
+  const f = useDateFilter(bizDate);
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("all");
+  const [moveType, setMoveType] = useState("all");
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [form, setForm] = useState({ name: "", unit: "pcs", stock: "", reorder: "", packSize: "", packLabel: "pack" });
+  const [wasteOpen, setWasteOpen] = useState(false);
+  const [wasteForm, setWasteForm] = useState({ itemId: "", qty: "", reason: "" });
+  const [packItem, setPackItem] = useState(null);
+  const [packForm, setPackForm] = useState({ size: "", label: "pack" });
+  const lock = useRef(false);
+
+  const q = search.trim().toLowerCase();
+  const pk = (i) => packs[i.id] || { size: 1, label: "pack" };
+  const state = (i) => (Number(i.stock) <= 0 ? "out" : Number(i.stock) <= Number(i.reorder) ? "low" : "ok");
+
+  const stockRows = useMemo(
+    () => inventory.filter((i) => (!q || i.name.toLowerCase().includes(q)) && (status === "all" || (status === "low" ? state(i) !== "ok" : state(i) === "ok")))
+      .slice().sort((a, b) => a.name.localeCompare(b.name)),
+    [inventory, q, status] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const stockValue = inventory.reduce((s, i) => s + Number(i.stock || 0) * Number(i.avgCost || 0), 0);
+  const lowCount = inventory.filter((i) => state(i) !== "ok").length;
+
+  // stock movements are loaded for the selected dates only (keeps the screen fast)
+  const [moves, setMoves] = useState([]);
+  useEffect(() => {
+    if (tab !== "moves") return undefined;
+    let off = false;
+    (async () => {
+      let qy = supabase.from("inventory_movements").select("*").order("created_at", { ascending: false }).limit(2000);
+      if (f.range.from) qy = qy.gte("date", f.range.from);
+      if (f.range.to) qy = qy.lte("date", f.range.to);
+      const { data } = await qy;
+      if (!off && data) setMoves(data.map((r) => ({ id: r.id, itemName: r.item_name, unit: r.unit, qty: Number(r.qty), totalCost: Number(r.total_cost || 0), type: r.type, menuItemName: r.menu_item_name, date: r.date, createdAt: r.created_at })));
+    })();
+    return () => { off = true; };
+  }, [tab, f.range.from, f.range.to]);
+
+  const moveRows = useMemo(
+    () => moves
+      .filter((m) => f.inRange(m.date || m.createdAt))
+      .filter((m) => moveType === "all" || m.type === moveType)
+      .filter((m) => !q || `${m.itemName} ${m.menuItemName || ""}`.toLowerCase().includes(q))
+      .slice().sort((a, b) => String(b.createdAt || b.date).localeCompare(String(a.createdAt || a.date))),
+    [moves, f.range.from, f.range.to, moveType, q] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const wasteRows = useMemo(
+    () => waste.filter((w) => f.inRange(w.date)).filter((w) => !q || `${w.itemName} ${w.reason}`.toLowerCase().includes(q))
+      .slice().reverse().sort((a, b) => String(b.date).localeCompare(String(a.date))),
+    [waste, f.range.from, f.range.to, q] // eslint-disable-line react-hooks/exhaustive-deps
+  );
+
+  const packText = (i) => {
+    const { size, label } = pk(i);
+    if (size <= 1 || Number(i.stock) < size) return null;
+    const whole = Math.floor(Number(i.stock) / size);
+    const rest = Math.round((Number(i.stock) - whole * size) * 1000) / 1000;
+    return `${whole} ${label}${rest ? ` + ${fq(rest)} ${i.unit}` : ""}`;
+  };
+
+  const adjust = (id, d) => setInventory((prev) => prev.map((i) => (i.id === id ? { ...i, stock: Math.max(0, Number(i.stock) + d) } : i)));
+  const removeItem = (i) => {
+    if (!window.confirm(`Delete "${i.name}" from inventory? Menu recipes using it will skip it.`)) return;
+    setInventory((prev) => prev.filter((x) => x.id !== i.id));
+  };
+
+  const addItem = async () => {
+    const name = form.name.trim();
+    if (!name) return;
+    if (inventory.some((i) => i.name.trim().toLowerCase() === name.toLowerCase())) return alert(`"${name}" already exists. Restock it from Purchase instead of adding a duplicate.`);
+    const size = Number(form.packSize) || 1;
+    const item = { id: uid(), name, unit: form.unit, stock: Number(form.stock) || 0, reorder: Number(form.reorder) || 0, avgCost: 0 };
+    setInventory((prev) => [...prev, item]);
+    setAddOpen(false);
+    setForm({ name: "", unit: "pcs", stock: "", reorder: "", packSize: "", packLabel: "pack" });
+    if (size > 1) {
+      const r = await savePack(item.id, size, form.packLabel.trim() || "pack");
+      if (!r.ok) alert("Item added, but the pack size was not saved: " + r.error.message);
+    }
+  };
+
+  const openPack = (i) => { setPackItem(i); setPackForm({ size: pk(i).size > 1 ? String(pk(i).size) : "", label: pk(i).label }); };
+  const submitPack = async () => {
+    const size = Number(packForm.size) || 1;
+    if (size < 1) return alert("Pack size must be 1 or more.");
+    const r = await savePack(packItem.id, size, packForm.label.trim() || "pack");
+    if (!r.ok) return alert("Couldn't save: " + r.error.message + "\n\nHave you run the SQL file in Supabase?");
+    setPackItem(null);
+  };
+
+  const logWaste = () => {
+    if (lock.current) return;
+    if (businessDay.status !== "open") return alert("Business Day is closed. Open it before logging waste.");
+    const item = inventory.find((i) => i.id === wasteForm.itemId);
+    const qty = Number(wasteForm.qty);
+    if (!item || !(qty > 0)) return alert("Choose an item and a quantity.");
+    lock.current = true; setTimeout(() => { lock.current = false; }, 1500);
+    setWaste((prev) => [...prev, { id: uid(), itemName: item.name, qty, unit: item.unit, reason: wasteForm.reason.trim() || "Unspecified", date: bizDate }]);
+    setInventory((prev) => prev.map((i) => (i.id === item.id ? { ...i, stock: Math.max(0, Number(i.stock) - qty) } : i)));
+    setWasteForm({ itemId: "", qty: "", reason: "" });
+    setWasteOpen(false);
+  };
+
+  const exportExcel = () => {
+    const wb = XLSX.utils.book_new();
+    let name = "inventory";
+    if (tab === "stock") {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stockRows.map((i) => ({ Item: i.name, Stock: Number(i.stock), Unit: i.unit, "Pack size": pk(i).size, "Avg cost (Rs)": Number(Number(i.avgCost || 0).toFixed(2)), "Stock value (Rs)": Number((i.stock * (i.avgCost || 0)).toFixed(2)), "Reorder level": i.reorder, Status: state(i) === "ok" ? "Healthy" : state(i) === "out" ? "Out of stock" : "Reorder" }))), "Stock");
+      name = "stock-" + bizDate;
+    } else if (tab === "moves") {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(moveRows.map((m) => ({ Date: (m.date || m.createdAt || "").slice(0, 10), Item: m.itemName, Type: (MOVE_LABEL[m.type] || [m.type])[0], Qty: m.qty, Unit: m.unit, "Cost (Rs)": Number(Number(m.totalCost).toFixed(2)), "Menu item": m.menuItemName || "" }))), "Movements");
+      name = "movements-" + f.label.replace(/\s/g, "");
+    } else {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(wasteRows.map((w) => ({ Date: w.date, Item: w.itemName, Quantity: w.qty, Unit: w.unit, Reason: w.reason }))), "Waste");
+      name = "waste-" + f.label.replace(/\s/g, "");
+    }
+    XLSX.writeFile(wb, `parijat-cafe-${name}.xlsx`);
+  };
+
+  const tabBtn = (id, label) => <Btn variant={tab === id ? "gold" : "ghost"} onClick={() => { setTab(id); setSearch(""); }}>{label}</Btn>;
+
+  return (
+    <div>
+      {!ready && <div style={{ background: "#FEF3C7", color: "#92400E", borderRadius: 8, padding: 10, fontSize: 12.5, marginBottom: 14 }}>Pack sizes are not available yet. Run <strong>supabase_upgrade.sql</strong> in Supabase (SQL Editor) once.</div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 14, marginBottom: 16 }}>
+        <Stat label="Items" value={inventory.length} />
+        <Stat label="Stock value" value={money(stockValue)} />
+        <Stat label="Need reorder" value={lowCount} color={lowCount ? T.red : T.sage} />
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 14 }}>
+        <div style={{ display: "flex", gap: 8 }}>{tabBtn("stock", "Stock")}{tabBtn("moves", "Stock movements")}{tabBtn("waste", "Waste log")}</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <Btn variant="ghost" onClick={exportExcel}><Download size={15} /> Export</Btn>
+          {tab === "waste" ? <Btn variant="primary" onClick={() => setWasteOpen(true)}><Plus size={15} /> Log waste</Btn> : <Btn variant="primary" onClick={() => setAddOpen(true)}><Plus size={15} /> Add item</Btn>}
+        </div>
+      </div>
+
+      {tab === "stock" ? (
+        <div style={{ background: "#fff", border: `1px solid ${T.line}`, borderRadius: 12, padding: 14, marginBottom: 16, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <input style={{ ...inputStyle, width: 240 }} placeholder="Search item…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <select style={{ ...inputStyle, width: 180 }} value={status} onChange={(e) => setStatus(e.target.value)}>
+            <option value="all">All items</option><option value="low">Needs reorder / empty</option><option value="ok">Healthy only</option>
+          </select>
+          <span style={{ fontSize: 12, color: T.plum }}>{stockRows.length} of {inventory.length} items</span>
+        </div>
+      ) : (
+        <FilterBar f={f} shown={tab === "moves" ? moveRows.length : wasteRows.length}>
+          <input style={{ ...inputStyle, width: 220 }} placeholder="Search item…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          {tab === "moves" && <select style={{ ...inputStyle, width: 170 }} value={moveType} onChange={(e) => setMoveType(e.target.value)}>
+            <option value="all">All types</option>{Object.entries(MOVE_LABEL).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
+          </select>}
+        </FilterBar>
+      )}
+
+      {tab === "stock" && (
+        <Card style={{ overflow: "hidden" }}>
+          {stockRows.length === 0 ? <Empty text="No items match." /> : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", minWidth: 780, borderCollapse: "collapse" }}>
+                <thead><tr><th style={thStyle}>Item</th><th style={thStyle}>Stock</th><th style={{ ...thStyle, textAlign: "right" }}>Cost / unit</th><th style={{ ...thStyle, textAlign: "right" }}>Value</th><th style={thStyle}>Reorder at</th><th style={thStyle}>Status</th><th style={thStyle}></th></tr></thead>
+                <tbody>
+                  {stockRows.map((i) => (
+                    <tr key={i.id}>
+                      <td style={tdStyle}>
+                        <div style={{ fontWeight: 600 }}>{i.name}</div>
+                        {pk(i).size > 1 && <div style={{ fontSize: 11.5, color: T.plum }}>1 {pk(i).label} = {fq(pk(i).size)} {i.unit}</div>}
+                      </td>
+                      <td style={tdStyle}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <button onClick={() => adjust(i.id, -1)} style={{ border: `1px solid ${T.line}`, background: "#fff", borderRadius: 5, width: 24, height: 24, cursor: "pointer" }}>–</button>
+                          <div style={{ minWidth: 70, textAlign: "center" }}>
+                            <strong>{fq(i.stock)}</strong> {i.unit}
+                            {packText(i) && <div style={{ fontSize: 11, color: T.plum }}>{packText(i)}</div>}
+                          </div>
+                          <button onClick={() => adjust(i.id, 1)} style={{ border: "none", background: T.dusk, color: "#fff", borderRadius: 5, width: 24, height: 24, cursor: "pointer" }}>+</button>
+                        </div>
+                      </td>
+                      <td style={{ ...tdStyle, textAlign: "right" }}>{money(i.avgCost)}</td>
+                      <td style={{ ...tdStyle, textAlign: "right", fontWeight: 600 }}>{money(Number(i.stock) * Number(i.avgCost || 0))}</td>
+                      <td style={tdStyle}>{fq(i.reorder)} {i.unit}</td>
+                      <td style={tdStyle}>{state(i) === "ok" ? <Pill tone="good">Healthy</Pill> : state(i) === "out" ? <Pill tone="bad">Out of stock</Pill> : <Pill tone="warn">Reorder</Pill>}</td>
+                      <td style={tdStyle}>
+                        <div style={{ display: "flex", gap: 10, justifyContent: "flex-end", alignItems: "center" }}>
+                          <button onClick={() => openPack(i)} title="Pack size" style={{ background: "none", border: "none", cursor: "pointer", color: T.gold, fontSize: 12, fontWeight: 600, display: "flex", gap: 4, alignItems: "center" }}><Package size={13} /> Pack</button>
+                          <button onClick={() => removeItem(i)} style={{ background: "none", border: "none", cursor: "pointer", color: T.plum, opacity: 0.6 }}><Trash2 size={14} /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab === "moves" && (
+        <Card style={{ overflow: "hidden" }}>
+          {moveRows.length === 0 ? <Empty text="No stock movements for this filter. Sales deduct stock automatically when a bill is paid." /> : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", minWidth: 680, borderCollapse: "collapse" }}>
+                <thead><tr><th style={thStyle}>Date</th><th style={thStyle}>Item</th><th style={thStyle}>Type</th><th style={{ ...thStyle, textAlign: "right" }}>Qty</th><th style={{ ...thStyle, textAlign: "right" }}>Cost</th><th style={thStyle}>Menu item</th></tr></thead>
+                <tbody>
+                  {moveRows.slice(0, 300).map((m) => {
+                    const [label, tone] = MOVE_LABEL[m.type] || [m.type, "neutral"];
+                    return (
+                      <tr key={m.id}>
+                        <td style={{ ...tdStyle, color: T.plum }}>{(m.date || m.createdAt || "").slice(0, 10)}</td>
+                        <td style={{ ...tdStyle, fontWeight: 600 }}>{m.itemName}</td>
+                        <td style={tdStyle}><Pill tone={tone}>{label}</Pill></td>
+                        <td style={{ ...tdStyle, textAlign: "right", color: m.qty < 0 ? T.red : "#15803D", fontWeight: 600 }}>{m.qty > 0 ? "+" : ""}{fq(m.qty)} {m.unit}</td>
+                        <td style={{ ...tdStyle, textAlign: "right" }}>{money(Math.abs(m.totalCost))}</td>
+                        <td style={{ ...tdStyle, color: T.plum }}>{m.menuItemName || "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      )}
+
+      {tab === "waste" && (
+        <Card style={{ overflow: "hidden" }}>
+          {wasteRows.length === 0 ? <Empty text="No waste logged for this filter." /> : (
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead><tr><th style={thStyle}>Date</th><th style={thStyle}>Item</th><th style={{ ...thStyle, textAlign: "right" }}>Qty</th><th style={thStyle}>Reason</th></tr></thead>
+              <tbody>{wasteRows.map((w) => (
+                <tr key={w.id}><td style={{ ...tdStyle, color: T.plum }}>{w.date}</td><td style={{ ...tdStyle, fontWeight: 600 }}>{w.itemName}</td><td style={{ ...tdStyle, textAlign: "right" }}>{fq(w.qty)} {w.unit}</td><td style={tdStyle}>{w.reason}</td></tr>
+              ))}</tbody>
+            </table>
+          )}
+        </Card>
+      )}
+
+      {addOpen && (
+        <Modal title="Add inventory item" onClose={() => setAddOpen(false)}>
+          <Field label="Item name"><input autoFocus style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 10 }}>
+            <Field label="Unit"><select style={inputStyle} value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>{UNITS.map((u) => <option key={u}>{u}</option>)}</select></Field>
+            <Field label="Current stock"><input type="number" style={inputStyle} value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} /></Field>
+            <Field label="Reorder at"><input type="number" style={inputStyle} value={form.reorder} onChange={(e) => setForm({ ...form, reorder: e.target.value })} /></Field>
+          </div>
+          <div style={{ background: T.cream, borderRadius: 10, padding: 12, marginBottom: 14 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 8 }}>Bought in packs? (optional)</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+              <Field label={`Units in one pack`}><input type="number" min="1" style={inputStyle} value={form.packSize} onChange={(e) => setForm({ ...form, packSize: e.target.value })} placeholder="e.g. 20" /></Field>
+              <Field label="Pack name"><input style={inputStyle} value={form.packLabel} onChange={(e) => setForm({ ...form, packLabel: e.target.value })} placeholder="pack / crate / box" /></Field>
+            </div>
+          </div>
+          <Btn variant="primary" onClick={addItem} style={{ width: "100%", justifyContent: "center" }}>Add item</Btn>
+        </Modal>
+      )}
+
+      {packItem && (
+        <Modal title={`Pack size · ${packItem.name}`} onClose={() => setPackItem(null)} width={420}>
+          <div style={{ fontSize: 12.5, color: T.plum, marginBottom: 14 }}>Stock is counted in <strong>{packItem.unit}</strong>. When you buy this item in Purchase you enter packs and the pieces are added automatically. Sales deduct from the recipe amount in {packItem.unit}.</div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <Field label={`${packItem.unit} in one pack`}><input autoFocus type="number" min="1" style={inputStyle} value={packForm.size} onChange={(e) => setPackForm({ ...packForm, size: e.target.value })} placeholder="e.g. 20" /></Field>
+            <Field label="Pack name"><input style={inputStyle} value={packForm.label} onChange={(e) => setPackForm({ ...packForm, label: e.target.value })} /></Field>
+          </div>
+          <Btn variant="primary" onClick={submitPack} style={{ width: "100%", justifyContent: "center" }}>Save</Btn>
+        </Modal>
+      )}
+
+      {wasteOpen && (
+        <Modal title="Log waste" onClose={() => setWasteOpen(false)}>
+          <Field label="Item"><select style={inputStyle} value={wasteForm.itemId} onChange={(e) => setWasteForm({ ...wasteForm, itemId: e.target.value })}>
+            <option value="">Select item</option>{inventory.slice().sort((a, b) => a.name.localeCompare(b.name)).map((i) => <option key={i.id} value={i.id}>{i.name} ({fq(i.stock)} {i.unit})</option>)}
+          </select></Field>
+          <Field label="Quantity wasted"><input type="number" style={inputStyle} value={wasteForm.qty} onChange={(e) => setWasteForm({ ...wasteForm, qty: e.target.value })} /></Field>
+          <Field label="Reason" hint={`Recorded on business day ${bizDate}`}><input style={inputStyle} value={wasteForm.reason} onChange={(e) => setWasteForm({ ...wasteForm, reason: e.target.value })} placeholder="Spoilage, spillage, over-prep…" /></Field>
+          <Btn variant="primary" onClick={logWaste} style={{ width: "100%", justifyContent: "center" }}>Log waste</Btn>
+        </Modal>
+      )}
+    </div>
+  );
+}
