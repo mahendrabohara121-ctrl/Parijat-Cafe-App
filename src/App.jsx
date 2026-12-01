@@ -4248,3 +4248,9 @@ export default function Root() {
   const isPublicMenu = typeof window !== "undefined" && new URLSearchParams(window.location.search).has("menu");
   return isPublicMenu ? <PublicMenu /> : <App />;
 }
+
+/* ===== Parijat upgrade ===== */
+import PurchaseModule from "./PurchaseModule";
+import InventoryModule from "./InventoryModule";
+PurchaseManagement = PurchaseModule;
+Inventory = InventoryModule;
