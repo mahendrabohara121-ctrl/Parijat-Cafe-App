@@ -77,8 +77,7 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
   };
 
   const dupGroups = useMemo(() => {
-    // Items are compared with the FIRST item of a group only (no chaining), and names that mix
-    // two products ("surya/shikhar", "A + B") are never grouped, so different products stay separate.
+    // Names that mix two products ("surya/shikhar", "A + B") are never grouped, so different products stay separate.
     const mixed = (n) => /[\/+&]|\band\b/i.test(String(n));
     const items = inventory.filter((i) => !mixed(i.name)).sort((a, b) => a.name.localeCompare(b.name));
     const used = new Set(); const out = [];
@@ -86,7 +85,7 @@ export default function InventoryModule({ inventory, setInventory, waste, setWas
       if (used.has(a.id)) continue;
       used.add(a.id);
       const g = [a];
-      for (const b of items) if (!used.has(b.id) && isSimilar(a.name, b.name)) { g.push(b); used.add(b.id); }
+      for (let k = 0; k < g.length; k++) for (const b of items) if (!used.has(b.id) && isSimilar(g[k].name, b.name)) { g.push(b); used.add(b.id); }
       if (g.length > 1) out.push(g);
     }
     return out;
@@ -359,6 +358,18 @@ function DupGroup({ group }) {
     alert(data || "Merged.");
     window.location.reload();
   };
+  const packRows = group.filter((i) => ["pack", "box", "dozen"].includes(i.unit));
+  const convertAll = async () => {
+    const n = Number(window.prompt(`How many pcs are in ONE pack?\nThis converts all ${packRows.length} pack item(s) in this group to pcs.`, "20"));
+    if (!(n >= 1)) return;
+    setBusy(true);
+    for (const i of packRows) {
+      const { error } = await supabase.rpc("convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
+      if (error) { setBusy(false); return alert("Couldn't convert " + i.name + ": " + error.message); }
+    }
+    alert(`Converted ${packRows.length} item(s) to pcs.`);
+    window.location.reload();
+  };
   const convert = async (i) => {
     const n = Number(window.prompt(`How many ${"pcs"} are in ONE ${i.unit} of "${i.name}"? (e.g. 20)`));
     if (!(n >= 1)) return;
@@ -387,7 +398,10 @@ function DupGroup({ group }) {
       ))}
       <div style={{ padding: 10, background: T.soft, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <span style={{ fontSize: 12, color: mismatch ? T.red : T.plum }}>{mismatch ? "Units differ. Convert the pack items to pcs first." : `${removeIds.length} item(s) will be added into "${keepItem.name}"`}</span>
-        <Btn variant="primary" onClick={merge} disabled={busy || mismatch || removeIds.length === 0}>{busy ? "Merging…" : "Merge group"}</Btn>
+        <div style={{ display: "flex", gap: 8 }}>
+          {packRows.length > 0 && <Btn variant="gold" onClick={convertAll} disabled={busy}>Convert all {packRows.length} pack items to pcs</Btn>}
+          <Btn variant="primary" onClick={merge} disabled={busy || mismatch || removeIds.length === 0}>{busy ? "Working…" : "Merge group"}</Btn>
+        </div>
       </div>
     </div>
   );
