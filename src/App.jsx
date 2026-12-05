@@ -4267,3 +4267,35 @@ import { withBusinessDate } from "./businessDate";
 Accounting = AccountingModule;
 CreditBook = withBusinessDate(CreditBook, "setCreditTransactions");
 export { computeLiquidity, LiquidityPanel, fetchAllRows, logAudit, PAYMENT_METHODS };
+
+
+/* ===== Parijat upgrade 4: secure data layer (all saving and loading goes through login-checked functions) ===== */
+import { makeSecure, call as __secureCall } from "./secureData";
+const __secure = makeSecure({ TABLE_MAP, syncQueues });
+fetchTable = __secure.fetchTable;
+syncTable = __secure.syncTable;
+fetchBusinessDays = __secure.fetchBusinessDays;
+saveBusinessDay = __secure.saveBusinessDay;
+// when a session expires inside the new layer, show the login screen
+window.addEventListener("parijat-expired", () => { if (onSessionExpired) onSessionExpired(); });
+// after signing in, reload once so the app loads its data with the new login
+setInterval(() => { if (window.__parijatNeedsReload && __secure.getToken()) { window.__parijatNeedsReload = false; window.location.reload(); } }, 600);
+// a staff member who must change their password: reload as soon as the change is done
+setInterval(async () => {
+  if (!window.__parijatMustChange) return;
+  const r = await __secureCall("app_read_table", { p_table: "menu_items", p_limit: 1 });
+  if (!r.error) { window.__parijatMustChange = false; window.location.reload(); }
+}, 3000);
+// "New customer on credit" (Order & KOT) adds a customer directly: send it through the secure function
+const __origFrom = supabase.from.bind(supabase);
+supabase.from = (t) => {
+  const b = __origFrom(t);
+  if (t !== "customers") return b;
+  return new Proxy(b, {
+    get(target, prop) {
+      if (prop === "insert") return async (row) => { const r = await __secure.saveRows("customers", Array.isArray(row) ? row : [row]); return { error: r.ok ? null : r.error }; };
+      const v = target[prop];
+      return typeof v === "function" ? v.bind(target) : v;
+    },
+  });
+};
