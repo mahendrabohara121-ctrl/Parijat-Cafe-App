@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { TrendingUp, TrendingDown, ClipboardList, LayoutGrid, AlertTriangle, Users, Wallet, ShoppingCart, CreditCard, ChefHat, Plus } from "lucide-react";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { T, Card, Pill, Empty, money, fq, localDate, shiftDate } from "./ui";
-import { supabase } from "./supabaseClient";
+import { readAll } from "./secureData";
 
 // The sidebar decides which page is open, so cards "click" the matching sidebar item.
 const sidebarItems = () =>
@@ -75,14 +75,11 @@ export default function OverviewModule({ orders = [], tables = [], inventory = [
     let off = false;
     const load = async () => {
       try {
-        const [p, c] = await Promise.all([
-          supabase.from("purchases").select("total_cost").eq("date", refDate),
-          supabase.from("credit_transactions").select("type,amount"),
-        ]);
+        const [p, c] = await Promise.all([readAll("purchases"), readAll("credit_transactions")]);
         if (off) return;
         setExtra({
-          purchasesToday: p.data ? sum(p.data, (r) => r.total_cost) : 0,
-          credit: c.data ? c.data.reduce((s, r) => s + (r.type === "sale" ? Number(r.amount) : -Number(r.amount)), 0) : 0,
+          purchasesToday: sum(p.rows.filter((r) => r.date === refDate), (r) => r.total_cost),
+          credit: c.rows.reduce((s, r) => s + (r.type === "sale" ? Number(r.amount) : -Number(r.amount)), 0),
         });
       } catch (e) { /* keep the old numbers */ }
     };
