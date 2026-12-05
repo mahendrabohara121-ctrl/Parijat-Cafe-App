@@ -4299,3 +4299,10 @@ supabase.from = (t) => {
     },
   });
 };
+
+
+/* ===== Parijat upgrade 5: date filters on Order & KOT and the new Sales Report ===== */
+import SalesReportModule from "./SalesReportModule";
+import { withOrderFilter } from "./OrdersFilter";
+SalesReport = SalesReportModule;
+Orders = withOrderFilter(Orders);
