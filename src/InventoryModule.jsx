@@ -5,6 +5,7 @@ import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdS
 import { useDateFilter, FilterBar } from "./DateFilter";
 import { usePacks } from "./packs";
 import { supabase } from "./supabaseClient";
+import { call } from "./secureData";
 
 const MOVE_LABEL = { sale_cogs: ["Sold", "neutral"], void_reversal: ["Void restored", "good"], purchase: ["Purchase", "good"], waste: ["Waste", "bad"], adjustment: ["Adjustment", "warn"] };
 const UNITS = ["pcs", "kg", "g", "L", "ml", "box", "pack"];
@@ -352,9 +353,9 @@ function DupGroup({ group }) {
   const merge = async () => {
     if (!window.confirm(`Merge ${removeIds.length} item(s) into "${keepItem.name}"?\nThis cannot be undone.`)) return;
     setBusy(true);
-    const { data, error } = await supabase.rpc("merge_inventory_items", { p_keep: keep, p_remove: removeIds });
+    const { data, error } = await call("app_merge_inventory_items", { p_keep: keep, p_remove: removeIds });
     setBusy(false);
-    if (error) return alert("Couldn't merge: " + error.message + "\n\nHave you run supabase_step2_merge_tools.sql in Supabase?");
+    if (error) return alert("Couldn't merge: " + error.message + "\n\nHave you run supabase_secure_step1.sql in Supabase?");
     alert(data || "Merged.");
     window.location.reload();
   };
@@ -364,7 +365,7 @@ function DupGroup({ group }) {
     if (!(n >= 1)) return;
     setBusy(true);
     for (const i of packRows) {
-      const { error } = await supabase.rpc("convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
+      const { error } = await call("app_convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
       if (error) { setBusy(false); return alert("Couldn't convert " + i.name + ": " + error.message); }
     }
     alert(`Converted ${packRows.length} item(s) to pcs.`);
@@ -373,7 +374,7 @@ function DupGroup({ group }) {
   const convert = async (i) => {
     const n = Number(window.prompt(`How many ${"pcs"} are in ONE ${i.unit} of "${i.name}"? (e.g. 20)`));
     if (!(n >= 1)) return;
-    const { data, error } = await supabase.rpc("convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
+    const { data, error } = await call("app_convert_item_to_pieces", { p_id: i.id, p_pack_size: n, p_pack_label: i.unit });
     if (error) return alert("Couldn't convert: " + error.message);
     alert(data || "Converted.");
     window.location.reload();
