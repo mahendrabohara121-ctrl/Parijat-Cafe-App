@@ -3,6 +3,7 @@ import { Plus, Trash2, Download, Printer, BarChart3 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { T, Card, Btn, Pill, Modal, Field, Empty, Stat, inputStyle, thStyle, tdStyle, money, uid, localDate, norm } from "./ui";
 import { useDateFilter, FilterBar } from "./DateFilter";
+import DayBook from "./DayBook";
 // these already exist inside App.jsx; the last lines of App.jsx export them (see PASTE_AT_END_3.txt)
 import { computeLiquidity, LiquidityPanel, fetchAllRows, logAudit, PAYMENT_METHODS } from "./App";
 
@@ -32,6 +33,7 @@ export default function AccountingModule({ expenses, setExpenses, orders, purcha
   const [pnlFrom, setPnlFrom] = useState(bizDate);
   const [pnlTo, setPnlTo] = useState(bizDate);
   const [checkOpen, setCheckOpen] = useState(false);
+  const [dayBookOpen, setDayBookOpen] = useState(false);
 
   // ---- cash & bank (opening balances + money movements) ----
   const [openingRows, setOpeningRows] = useState([]);
@@ -196,6 +198,7 @@ export default function AccountingModule({ expenses, setExpenses, orders, purcha
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14, gap: 8, flexWrap: "wrap" }}>
+        <Btn variant="gold" onClick={() => setDayBookOpen(true)}>Day Book</Btn>
         <Btn variant="ghost" onClick={() => exportToExcel("today")}><Download size={15} /> Export day</Btn>
         <Btn variant="ghost" onClick={() => exportToExcel("all")}><Download size={15} /> Export all</Btn>
         <Btn variant="primary" onClick={() => { setPnlFrom(bizDate); setPnlTo(bizDate); setPnlModal(true); }}><BarChart3 size={15} /> P&amp;L report</Btn>
@@ -322,6 +325,7 @@ export default function AccountingModule({ expenses, setExpenses, orders, purcha
           </div>
         </Modal>
       )}
+      {dayBookOpen && <DayBook onClose={() => setDayBookOpen(false)} defaultDate={bizDate} orders={orders} expenses={expenses} purchases={purchases} cashDeposits={cashDeposits} creditTransactions={creditTransactions} transfers={transferRows} openings={openingRows} />}
       {pnlModal && (() => {
         const r = makePnl();
         return (
