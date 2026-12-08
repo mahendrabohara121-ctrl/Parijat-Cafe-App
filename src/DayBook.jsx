@@ -8,6 +8,9 @@ import { computeLiquidity } from "./App";
 const ACC = { cash: "Cash", fonepay: "FonePay", esewa: "eSewa", khalti: "Khalti", card: "Card", bank: "Bank", credit: "Credit" };
 const TYPE_NAME = { CR: "Cash receipt", BR: "Bank receipt", CP: "Cash payment", BP: "Bank payment", CV: "Contra", JV: "Journal" };
 const OTHER_SOURCES = ["expenses", "purchases", "cash_deposits", "credit_transactions", "account_transfers"];
+const KIND = { expenses: "Expense", purchases: "Purchase", cash_deposits: "Bank deposit", account_transfers: "Transfer", credit_transactions: "Credit repayment" };
+const KIND_TONE = { Sales: "good", Purchase: "warn", Expense: "bad", Transfer: "gold", "Bank deposit": "gold", "Credit repayment": "good", Payment: "neutral", Other: "neutral" };
+const kindOf = (v) => KIND[v.source_table] || (v.vtype === "CV" ? "Transfer" : ["CR", "BR", "JV"].includes(v.vtype) ? "Sales" : ["CP", "BP"].includes(v.vtype) ? "Payment" : "Other");
 const num = (n) => Number(n) || 0;
 const fmt = (n) => (Math.abs(num(n)) < 0.005 ? "" : num(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fmtZ = (n) => num(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -25,7 +28,7 @@ export function buildRows({ vouchers, orders, date, transfers, deposits }) {
     const amt = num(v.amount);
     const base = [v.party, v.description].filter(Boolean).join(" - ") || TYPE_NAME[v.vtype] || v.vtype;
     const m = v.method && ACC[v.method] ? ` (${ACC[v.method]})` : "";
-    const row = { voucherNo: v.voucher_no, type: v.vtype, desc: base + (["BR", "BP"].includes(v.vtype) ? m : "") };
+    const row = { voucherNo: v.voucher_no, type: v.vtype, kind: kindOf(v), amount: amt, desc: base + (["BR", "BP"].includes(v.vtype) ? m : "") };
     if (v.vtype === "CR") push({ ...row, cashDr: amt });
     else if (v.vtype === "BR") push({ ...row, bankDr: amt });
     else if (v.vtype === "CP") push({ ...row, cashCr: amt });
@@ -54,7 +57,7 @@ export function buildRows({ vouchers, orders, date, transfers, deposits }) {
       byMethod[k].amount += num(o.total); byMethod[k].bills += 1;
     });
     Object.entries(byMethod).forEach(([k, x]) => push({
-      voucherNo: "Pending", type: k === "cash" ? "CR" : k === "credit" ? "JV" : "BR", pending: true,
+      voucherNo: "Pending", type: k === "cash" ? "CR" : k === "credit" ? "JV" : "BR", kind: "Sales", amount: x.amount, pending: true,
       desc: `Sales - ${ACC[k] || k} (${x.bills} bill${x.bills > 1 ? "s" : ""}) - voucher is issued when the day is closed`,
       cashDr: k === "cash" ? x.amount : 0, bankDr: k !== "cash" && k !== "credit" ? x.amount : 0, nonDr: k === "credit" ? x.amount : 0,
     }));
@@ -66,7 +69,7 @@ const sumCol = (rows, k) => r2(rows.reduce((s, r) => s + num(r[k]), 0));
 
 function buildHtml(rep) {
   const money = (n) => esc(fmt(n));
-  const body = rep.rows.map((r) => `<tr><td>${r.sn}</td><td>${esc(r.voucherNo)}</td><td>${esc(r.desc)}</td><td class="n">${money(r.cashDr)}</td><td class="n">${money(r.cashCr)}</td><td class="n">${money(r.bankDr)}</td><td class="n">${money(r.bankCr)}</td><td class="n">${money(r.nonDr)}</td><td class="n">${money(r.nonCr)}</td></tr>`).join("");
+  const body = rep.rows.map((r) => `<tr><td>${r.sn}</td><td>${esc(r.voucherNo)}</td><td><b>${esc(r.kind)}</b></td><td>${esc(r.desc)}</td><td class="n">${money(r.cashDr)}</td><td class="n">${money(r.cashCr)}</td><td class="n">${money(r.bankDr)}</td><td class="n">${money(r.bankCr)}</td><td class="n">${money(r.nonDr)}</td><td class="n">${money(r.nonCr)}</td></tr>`).join("");
   const t = rep.totals;
   return `<!doctype html><html><head><meta charset="utf-8"><title>Day Book ${esc(rep.date)}</title><style>
   @page{size:A4 landscape;margin:12mm} body{font-family:Arial,sans-serif;color:#14213D;font-size:11.5px}
@@ -79,8 +82,9 @@ function buildHtml(rep) {
   <h1>Parijat Cafe</h1><div class="sub"><b>Day Book Report</b> &nbsp;|&nbsp; Date: ${esc(rep.date)} &nbsp;|&nbsp; Generated ${esc(new Date().toLocaleString())}</div>
   <div class="top"><table class="bal"><tr><td>Opening Cash Balance</td><td class="n"><b>${esc(fmtZ(rep.open.cash))}</b></td></tr><tr><td>Opening Bank / Digital Balance</td><td class="n"><b>${esc(fmtZ(rep.open.digital))}</b></td></tr></table>
   <table class="bal"><tr><td>Closing Cash Balance</td><td class="n"><b>${esc(fmtZ(rep.close.cash))}</b></td></tr><tr><td>Closing Bank / Digital Balance</td><td class="n"><b>${esc(fmtZ(rep.close.digital))}</b></td></tr></table></div>
-  <table class="t"><thead><tr><th>SN</th><th>Voucher No.</th><th>Description</th><th>Cash Dr</th><th>Cash Cr</th><th>Bank Dr</th><th>Bank Cr</th><th>Non-cash Dr</th><th>Non-cash Cr</th></tr></thead><tbody>${body || '<tr><td colspan="9" style="text-align:center;color:#888">No vouchers for this date</td></tr>'}
-  <tr class="tot"><td colspan="3">Total</td><td class="n">${money(t.cashDr)}</td><td class="n">${money(t.cashCr)}</td><td class="n">${money(t.bankDr)}</td><td class="n">${money(t.bankCr)}</td><td class="n">${money(t.nonDr)}</td><td class="n">${money(t.nonCr)}</td></tr></tbody></table>
+  <table class="t"><thead><tr><th>SN</th><th>Voucher No.</th><th>Type</th><th>Description</th><th>Cash Dr</th><th>Cash Cr</th><th>Bank Dr</th><th>Bank Cr</th><th>Non-cash Dr</th><th>Non-cash Cr</th></tr></thead><tbody>${body || '<tr><td colspan="10" style="text-align:center;color:#888">No vouchers for this date</td></tr>'}
+  <tr class="tot"><td colspan="4">Total</td><td class="n">${money(t.cashDr)}</td><td class="n">${money(t.cashCr)}</td><td class="n">${money(t.bankDr)}</td><td class="n">${money(t.bankCr)}</td><td class="n">${money(t.nonDr)}</td><td class="n">${money(t.nonCr)}</td></tr></tbody></table>
+  <div style="margin-top:8px"><b>Summary:</b> ${rep.kinds.map((k) => esc(k.kind) + " Rs " + esc(fmtZ(k.amount))).join(" &nbsp;|&nbsp; ")}</div>
   ${rep.cashDiff || rep.digitalDiff ? `<div class="warn">Check: the day book and the system balances differ (cash ${esc(fmtZ(rep.cashDiff))}, bank/digital ${esc(fmtZ(rep.digitalDiff))}). Some entries may have no voucher yet.</div>` : ""}
   <div class="sig"><div>Prepared by</div><div>Verified by</div><div>Approved by</div></div>
   <script>window.onload=function(){window.print()}</script></body></html>`;
@@ -118,7 +122,11 @@ export default function DayBook({ onClose, defaultDate, orders, expenses, purcha
     const close = { cash: c.cash, digital: c.digital };
     const cashByBook = r2(open.cash + totals.cashDr - totals.cashCr);
     const digitalByBook = r2(open.digital + totals.bankDr - totals.bankCr);
-    return { date, rows, totals, open, close, cashByBook, digitalByBook, cashDiff: r2(close.cash - cashByBook), digitalDiff: r2(close.digital - digitalByBook), pending: rows.some((r) => r.pending) };
+    const kindMap = {};
+    rows.forEach((r) => { kindMap[r.kind] = (kindMap[r.kind] || 0) + num(r.amount); });
+    const order = ["Sales", "Credit repayment", "Purchase", "Expense", "Transfer", "Bank deposit", "Payment", "Other"];
+    const kinds = Object.keys(kindMap).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((kind) => ({ kind, amount: r2(kindMap[kind]) }));
+    return { date, rows, totals, kinds, open, close, cashByBook, digitalByBook, cashDiff: r2(close.cash - cashByBook), digitalDiff: r2(close.digital - digitalByBook), pending: rows.some((r) => r.pending) };
   }, [vouchers, orders, expenses, purchases, cashDeposits, creditTransactions, transfers, openings, date]);
 
   const print = () => {
@@ -128,7 +136,7 @@ export default function DayBook({ onClose, defaultDate, orders, expenses, purcha
   };
   const exportExcel = () => {
     const wb = XLSX.utils.book_new();
-    const sheet = rep.rows.map((r) => ({ SN: r.sn, "Voucher No": r.voucherNo, Description: r.desc, "Cash Dr": r.cashDr || "", "Cash Cr": r.cashCr || "", "Bank Dr": r.bankDr || "", "Bank Cr": r.bankCr || "", "Non-cash Dr": r.nonDr || "", "Non-cash Cr": r.nonCr || "" }));
+    const sheet = rep.rows.map((r) => ({ SN: r.sn, "Voucher No": r.voucherNo, Type: r.kind, Description: r.desc, "Cash Dr": r.cashDr || "", "Cash Cr": r.cashCr || "", "Bank Dr": r.bankDr || "", "Bank Cr": r.bankCr || "", "Non-cash Dr": r.nonDr || "", "Non-cash Cr": r.nonCr || "" }));
     sheet.push({ Description: "TOTAL", "Cash Dr": rep.totals.cashDr, "Cash Cr": rep.totals.cashCr, "Bank Dr": rep.totals.bankDr, "Bank Cr": rep.totals.bankCr, "Non-cash Dr": rep.totals.nonDr, "Non-cash Cr": rep.totals.nonCr });
     sheet.push({}, { Description: "Opening cash", "Cash Dr": rep.open.cash }, { Description: "Opening bank / digital", "Cash Dr": rep.open.digital }, { Description: "Closing cash", "Cash Dr": rep.close.cash }, { Description: "Closing bank / digital", "Cash Dr": rep.close.digital });
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheet), "Day Book");
@@ -163,9 +171,9 @@ export default function DayBook({ onClose, defaultDate, orders, expenses, purcha
       <div style={{ border: `1px solid ${T.line}`, borderRadius: 10, overflow: "hidden" }}>
         {loading ? <Empty text="Loading…" /> : rep.rows.length === 0 ? <Empty text="No vouchers for this date." /> : (
           <div style={{ overflowX: "auto", maxHeight: "50vh" }}>
-            <table style={{ width: "100%", minWidth: 960, borderCollapse: "collapse" }}>
+            <table style={{ width: "100%", minWidth: 1040, borderCollapse: "collapse" }}>
               <thead><tr>
-                <th style={thStyle}>SN</th><th style={thStyle}>Voucher No.</th><th style={thStyle}>Description</th>
+                <th style={thStyle}>SN</th><th style={thStyle}>Voucher No.</th><th style={thStyle}>Type</th><th style={thStyle}>Description</th>
                 {["Cash Dr", "Cash Cr", "Bank Dr", "Bank Cr", "Non-cash Dr", "Non-cash Cr"].map((h) => <th key={h} style={{ ...thStyle, textAlign: "right" }}>{h}</th>)}
               </tr></thead>
               <tbody>
@@ -173,12 +181,13 @@ export default function DayBook({ onClose, defaultDate, orders, expenses, purcha
                   <tr key={r.sn} style={{ background: r.pending ? "#FFFBEB" : "transparent" }}>
                     <td style={tdStyle}>{r.sn}</td>
                     <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: 11.5, whiteSpace: "nowrap" }}>{r.pending ? <Pill tone="warn">Pending</Pill> : r.voucherNo}</td>
+                    <td style={tdStyle}><Pill tone={KIND_TONE[r.kind] || "neutral"}>{r.kind}</Pill></td>
                     <td style={tdStyle}>{r.desc}</td>
                     <td style={numCell}>{fmt(r.cashDr)}</td><td style={numCell}>{fmt(r.cashCr)}</td><td style={numCell}>{fmt(r.bankDr)}</td><td style={numCell}>{fmt(r.bankCr)}</td><td style={numCell}>{fmt(r.nonDr)}</td><td style={numCell}>{fmt(r.nonCr)}</td>
                   </tr>
                 ))}
                 <tr style={{ background: T.cream, fontWeight: 700 }}>
-                  <td style={tdStyle} colSpan={3}>Total</td>
+                  <td style={tdStyle} colSpan={4}>Total</td>
                   <td style={numCell}>{fmt(rep.totals.cashDr)}</td><td style={numCell}>{fmt(rep.totals.cashCr)}</td><td style={numCell}>{fmt(rep.totals.bankDr)}</td><td style={numCell}>{fmt(rep.totals.bankCr)}</td><td style={numCell}>{fmt(rep.totals.nonDr)}</td><td style={numCell}>{fmt(rep.totals.nonCr)}</td>
                 </tr>
               </tbody>
@@ -186,6 +195,13 @@ export default function DayBook({ onClose, defaultDate, orders, expenses, purcha
           </div>
         )}
       </div>
+
+      {!loading && rep.kinds.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 12, alignItems: "center" }}>
+          <span style={{ fontSize: 12, color: T.plum }}>Summary:</span>
+          {rep.kinds.map((k) => <Pill key={k.kind} tone={KIND_TONE[k.kind] || "neutral"}>{k.kind}: Rs {fmtZ(k.amount)}</Pill>)}
+        </div>
+      )}
 
       {(rep.cashDiff !== 0 || rep.digitalDiff !== 0) && !loading && (
         <div style={{ background: "#FEF3C7", color: "#92400E", borderRadius: 8, padding: 10, fontSize: 12.5, marginTop: 12 }}>
